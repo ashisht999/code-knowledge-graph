@@ -331,6 +331,6 @@ async def apply(
             )
         elif r.verdict == "contradicted" or (r.verdict == "superseded" and r.decision_id not in superseded_by_new):
             note = f"Session {sid[:8]} changed this code against the decision. {r.reason or 'No reason was stated.'}"
-            await graph.feedback(db, r.decision_id, "outdated", by="distiller", note=note)
+            await graph.feedback(db, r.decision_id, "outdated", by=by, note=note, source="agent")
             created["flagged"].append(r.decision_id)
     return created

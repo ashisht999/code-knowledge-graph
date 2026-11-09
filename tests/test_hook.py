@@ -30,9 +30,11 @@ def test_relative_path_inside_repo_only():
 def test_repo_info_uses_remote_as_repo_key(tmp_path):
     subprocess.run(["git", "init", "-q", "-b", "feature/x"], cwd=tmp_path, check=True)
     subprocess.run(["git", "remote", "add", "origin", "git@github.com:Acme/Pay.git"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Dev From Git"], cwd=tmp_path, check=True)
     info = hook.repo_info(str(tmp_path))
     assert info["repo"] == "github.com/acme/pay"
     assert Path(info["root"]).resolve() == tmp_path.resolve()
+    assert info["author"] == "Dev From Git"  # credited to git config user.name
 
 
 def test_changed_files_works_before_first_commit(tmp_path):

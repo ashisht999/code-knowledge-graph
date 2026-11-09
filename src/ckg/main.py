@@ -23,8 +23,9 @@ log = logging.getLogger(__name__)
 class AuthMiddleware:
     """Bearer-token check for /api and /mcp. Sets scope state 'user' to the person's name.
 
-    With no tokens configured the server runs in open dev mode and trusts the
-    X-CKG-User header for attribution. Don't expose it to a network like that.
+    With no tokens configured the server runs in open dev mode: it trusts the
+    X-CKG-User header (sent by the hooks, from git) and otherwise credits the
+    server machine's git author. Don't expose it to a network like that.
     """
 
     def __init__(self, app, settings: Settings):
@@ -39,7 +40,7 @@ class AuthMiddleware:
         path = scope["path"]
         protected = (path.startswith("/api") and path != "/api/health") or path.startswith("/mcp")
         if self.settings.open_mode or not protected:
-            state["user"] = headers.get("x-ckg-user") or "anonymous"
+            state["user"] = headers.get("x-ckg-user") or self.settings.default_user
             return await self.app(scope, receive, send)
         auth = headers.get("authorization", "")
         name = self.settings.api_tokens.get(auth[7:].strip()) if auth.lower().startswith("bearer ") else None

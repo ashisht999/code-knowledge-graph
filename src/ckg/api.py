@@ -23,7 +23,7 @@ def _db(request: Request) -> DB:
 
 
 def _user(request: Request) -> str:
-    return getattr(request.state, "user", None) or "anonymous"
+    return getattr(request.state, "user", None) or request.app.state.settings.default_user
 
 
 @router.get("/health")

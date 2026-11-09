@@ -147,7 +147,9 @@ async def touch(db: DB, ids: list[str], what: str) -> None:
     )
 
 
-async def feedback(db: DB, node_id: str, kind: str, *, by: str, note: str | None = None) -> dict:
+async def feedback(
+    db: DB, node_id: str, kind: str, *, by: str, note: str | None = None, source: str = "human"
+) -> dict:
     node = await get_node(db, node_id)
     if not node:
         raise GraphError(f"No node {node_id}")
@@ -163,7 +165,7 @@ async def feedback(db: DB, node_id: str, kind: str, *, by: str, note: str | None
             {"id": node_id, "kind": kind, "by": by, "now": now_iso()},
         )
         if note:
-            await add_note(db, node_id, f"Flagged {kind}: {note}", by=by)
+            await add_note(db, node_id, f"Flagged {kind}: {note}", by=by, source=source)
     return {"id": node_id, "feedback": kind}
 
 
@@ -503,7 +505,7 @@ async def intent_with_facts(db: DB, intent_id: str) -> dict | None:
           OPTIONAL MATCH (i)-[h:HAS_FACT]->(f:Fact) WHERE h.valid_to IS NULL AND NOT f.archived
           RETURN collect(f {.id, .title, .fact_kind}) AS facts
         }
-        RETURN i {.id, .title, .body, .version, .status, .version_reason} AS intent, facts
+        RETURN i {.id, .title, .body, .version, .status, .version_reason, .version_by, .version_at, .created_by, .source} AS intent, facts
         """,
         {"id": intent_id},
         read=True,
@@ -608,7 +610,8 @@ _DECISION_DETAILS = """
           RETURN collect(old {.id, .title, .chosen}) AS replaced
         }
         RETURN d {.id, .title, .chosen, .why, .why_status, .status, .used_count, .flagged_count,
-                  .last_flag, .created_at, .created_by, .superseded_by} AS d,
+                  .last_flag, .created_at, .created_by, .source, .superseded_by, .approved_by,
+                  .version, .version_by, .version_at, .version_reason} AS d,
                code, reasons, rejected, notes, depends_on, replaced
 """
 
@@ -703,7 +706,7 @@ async def intents_for_code(db: DB, code_ids: list[str], *, limit: int = 3) -> li
           OPTIONAL MATCH (i)-[h:HAS_FACT]->(f:Fact) WHERE h.valid_to IS NULL AND NOT f.archived
           RETURN collect(f {.id, .title}) AS facts
         }
-        RETURN i {.id, .title, .body, .version, .status, .version_reason} AS intent, facts, last
+        RETURN i {.id, .title, .body, .version, .status, .version_reason, .version_by, .version_at, .created_by, .source} AS intent, facts, last
         """,
         {"ids": code_ids, "limit": limit},
         read=True,

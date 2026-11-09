@@ -51,6 +51,21 @@ There are three layers:
 
 Links are a fixed list (`HAS_FACT`, `BECAUSE_OF`, `DEPENDS_ON`, `SUPERSEDES`, `REJECTED`, `IMPLEMENTS`, `CONFLICTS_WITH`, `ABOUT`, `CONTINUES`, `TRACKED_IN`, `RELATED_TO`, …), checked against which node kinds they may connect. Unknown types are rejected and logged as `ProposedLinkType` for review, so the graph doesn't fill up with synonyms.
 
+### Who wrote what
+
+Every goal, fact, decision, rejected option and note records:
+- **Who created it and when**, and whether a person wrote it (`source: human`) or Claude wrote it in that person's session (`source: agent`).
+- **Who changed it**: each version stores who changed it, when, and why.
+- **Who added or ended each link**, who approved a draft, and who flagged something.
+
+Answers (`ask`, `why`, `get_context`, `history`) and the viewer show this as one line, for example:
+`by: written by Claude in Ashish's session, 2026-11-09; last changed by Priya, 2026-11-10: limit removed; approved by Lead`
+
+Names come from **git**: the same name git puts on your commits, so they match `git log` and `git blame`. That's `git config user.name` if you set it; otherwise git falls back to your computer account's full name.
+- The hooks read it on the developer's machine.
+- MCP calls and viewer edits that don't name a person are credited to the git name of the machine the server runs on. That's the right person when the server runs on your own machine.
+- On a shared server, give each person a token (`CKG_API_TOKENS`). The token then decides who they are, and names sent in requests are ignored.
+
 ### Asking questions (graph RAG)
 
 Ask Claude a question in a session, like "why don't we use a message queue here?". Claude calls the `ask` MCP tool, or you can type the question into the viewer's **Ask** box:
@@ -102,7 +117,7 @@ claude mcp add --transport http code-knowledge-graph http://localhost:8765/mcp
 python3 hooks/ckg_hook.py --print-config
 ```
 
-The hook script uses only the standard library. It never blocks Claude: edit events time out after 0.8s, uploads run in a background process, and every failure is ignored. It reads `CKG_URL`, `CKG_TOKEN` and `CKG_USER` from the environment.
+The hook script uses only the standard library. It never blocks Claude: edit events time out after 0.8s, uploads run in a background process, and every failure is ignored. It reads `CKG_URL` and `CKG_TOKEN` from the environment, and credits work to the name git puts on your commits.
 
 | Hook | What it does |
 |---|---|

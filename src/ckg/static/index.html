@@ -161,6 +161,18 @@ async function focusNode(id) {
 }
 
 function nodeLink(id, label) { return `<a data-node="${esc(id)}">${esc(label)}</a>`; }
+
+// Same wording as render.authorship on the server. "agent" = Claude wrote it in that person's session.
+function authorship(n) {
+  const who = n.created_by || "unknown", day = s => (s || "").slice(0, 10) || "unknown date";
+  const parts = [(n.source === "agent" ? `written by Claude in ${who}'s session` : `written by ${who}`) + `, ${day(n.created_at)}`];
+  const reason = n.version_reason;
+  if ((n.version || 1) > 1 && reason && !reason.startsWith("approved by"))
+    parts.push(`last changed by ${n.version_by || "unknown"}, ${day(n.version_at)}: ${reason}`);
+  if (n.approved_by) parts.push(`approved by ${n.approved_by}`);
+  else if (n.status === "draft") parts.push("not approved yet");
+  return parts.join("; ");
+}
 panel.addEventListener("click", e => {
   const a = e.target.closest("[data-node]");
   if (a) { showNode(a.dataset.node); focusNode(a.dataset.node); }
@@ -199,7 +211,8 @@ async function showNode(id) {
     <h2>${esc(n.title)}</h2>
     <div class="mono">${esc(n.id)}</div>
     ${fields.join("")}
-    <div class="muted" style="font-size:12px">read ${n.fetched_count || 0}× · used ${n.used_count || 0}× · by ${esc(n.created_by)} · ${esc(n.source || "")}</div>
+    <div class="field"><b>By</b>${esc(authorship(n))}</div>
+    <div class="muted" style="font-size:12px">read ${n.fetched_count || 0}× · used ${n.used_count || 0}×</div>
     <div class="row">
       ${n.status === "draft" ? '<button class="primary" data-act="approve">Approve</button>' : ""}
       <button data-act="used">Mark used</button>
@@ -298,6 +311,7 @@ async function doAsk(q) {
   let r;
   try { r = await api("/ask?q=" + encodeURIComponent(q)); } catch (e) { toast(e.message); return; }
   const decision = d => `<li>${nodeLink(d.id, d.title)} <span class="chip">${esc(d.status)}</span>
+    <div class="muted" style="font-size:12px">${esc(authorship(d))}</div>
     <div class="field"><b>Chosen</b>${esc(d.chosen)}</div>
     <div class="field"><b>Why</b>${d.why ? esc(d.why) : '<span class="warn">Unknown: nobody stated a reason</span>'}</div>
     ${d.reasons.length ? `<div class="field"><b>Rests on</b>${d.reasons.map(x => nodeLink(x.id, x.title)).join("; ")}</div>` : ""}
@@ -305,7 +319,7 @@ async function doAsk(q) {
     ${d.code.length ? `<div class="field"><b>Code</b><span class="mono">${d.code.map(esc).join(", ")}</span></div>` : ""}</li>`;
   const goal = g => `<li>${nodeLink(g.id, g.title)}
     ${g.dropped.map(f => `<div class="field warn">Dropped in v${esc(f.in_version)}: ${nodeLink(f.id, f.title)} (${esc(f.reason || "no reason given")})</div>`).join("")}
-    ${g.versions.slice(1).map(v => `<div class="muted">v${esc(v.v)}: ${esc(v.reason)}</div>`).join("")}</li>`;
+    ${g.versions.slice(1).map(v => `<div class="muted">v${esc(v.v)} by ${esc(v.by || "unknown")}, ${esc((v.at || "").slice(0, 10))}: ${esc(v.reason)}</div>`).join("")}</li>`;
   panel.innerHTML = `<h2>${esc(q)}</h2>
     ${r.mode === "keyword" ? '<p class="muted">Search by meaning is still loading on the server; matched on words only.</p>' : ""}
     ${r.alerts.length ? `<h3>Needs review</h3><ul class="list">${r.alerts.map(a => `<li class="warn">${nodeLink(a.decision_id, a.decision)} rests on dropped fact "${esc(a.fact)}"</li>`).join("")}</ul>` : ""}
@@ -318,7 +332,7 @@ async function doAsk(q) {
 function showSettings() {
   panel.innerHTML = `<h2>Settings</h2><form id="f-set">
     <label>API token <input name="token" type="password" value="${esc(store.get("ckg_token"))}"></label>
-    <label>Your name (used when the server has no tokens) <input name="user" value="${esc(store.get("ckg_user"))}"></label>
+    <label>Your name (leave empty to use your git name; ignored when the server uses tokens) <input name="user" value="${esc(store.get("ckg_user"))}"></label>
     <button class="primary">Save</button></form>
     <p class="muted">Stored only in this browser.</p>`;
   panel.querySelector("#f-set").onsubmit = ev => {

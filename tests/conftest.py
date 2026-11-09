@@ -21,6 +21,7 @@ def settings(tmp_path_factory) -> Settings:
         neo4j_database=None,
         data_dir=tmp_path_factory.mktemp("data"),
         api_tokens={},
+        default_user="dev-local",  # stands in for the machine's git config user.name
         run_worker=False,
         distill_enabled=False,
     )

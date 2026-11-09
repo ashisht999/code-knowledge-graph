@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import subprocess
 from datetime import UTC, datetime, timedelta
 
 # Order matters: more specific patterns run first so a generic one doesn't
@@ -84,6 +85,18 @@ def normalize_remote(url: str) -> str:
         u = u.replace(":", "/", 1)
     u = re.sub(r"\.git$", "", u).rstrip("/")
     return u.lower()
+
+
+def git_author_name(cwd: str | None = None) -> str | None:
+    """The name git puts on commits: user.name, or git's own fallback when it's unset
+    (the OS account's full name). Using it keeps names in the graph the same as in
+    `git log` and `git blame`."""
+    try:
+        out = subprocess.run(["git", "var", "GIT_AUTHOR_IDENT"], cwd=cwd, capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    name = out.stdout.split(" <")[0].strip() if out.returncode == 0 else ""
+    return name or None
 
 
 ID_PREFIX = {

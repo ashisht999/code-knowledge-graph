@@ -16,8 +16,9 @@ background process, and every failure is ignored. Secrets are scrubbed here,
 before the transcript leaves the machine.
 
 Print the settings.json block to install it:  python3 ckg_hook.py --print-config
-Environment: CKG_URL (default http://localhost:8765), CKG_TOKEN, CKG_USER,
-CKG_CAPTURE=0 to turn off the save-before-finishing step.
+Environment: CKG_URL (default http://localhost:8765), CKG_TOKEN,
+CKG_CAPTURE=0 to turn off the save-before-finishing step. Work is credited to the
+name git puts on commits (`git var GIT_AUTHOR_IDENT`).
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from ckg.common import normalize_remote, scrub_jsonl  # noqa: E402  (stdlib-only module)
+from ckg.common import git_author_name, normalize_remote, scrub_jsonl  # noqa: E402  (stdlib-only module)
 
 URL = os.environ.get("CKG_URL", "http://localhost:8765").rstrip("/")
 TOKEN = os.environ.get("CKG_TOKEN", "")
@@ -59,7 +60,8 @@ def repo_info(cwd: str) -> dict:
         # The remote identifies the repo across the team; folder paths differ per machine.
         "repo": normalize_remote(remote) if remote else "local/" + Path(root).name.lower().replace(" ", "-"),
         "branch": git(root, "rev-parse", "--abbrev-ref", "HEAD"),
-        "author": os.environ.get("CKG_USER") or git(root, "config", "user.name") or os.environ.get("USER"),
+        # Who did the work: the name git puts on this repo's commits.
+        "author": git_author_name(root) or os.environ.get("USER"),
     }
 
 

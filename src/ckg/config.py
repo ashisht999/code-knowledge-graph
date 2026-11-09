@@ -4,6 +4,13 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .common import git_author_name
+
+
+def _git_user() -> str:
+    """The person's name as git puts it on commits, the same source the hooks use."""
+    return git_author_name() or os.environ.get("USER") or "unknown"
+
 
 def _tokens(raw: str) -> dict[str, str]:
     """Parse CKG_API_TOKENS="alice:tok1,bob:tok2" into {token: person}."""
@@ -27,6 +34,9 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("CKG_DATA_DIR", "data")).resolve())
     # Empty means open dev mode (no auth). Set this before sharing the server.
     api_tokens: dict[str, str] = field(default_factory=lambda: _tokens(os.environ.get("CKG_API_TOKENS", "")))
+    # Who requests without a token or name are credited to (MCP calls and viewer edits
+    # on a server running on the developer's own machine): the git author name.
+    default_user: str = field(default_factory=_git_user)
     distill_enabled: bool = field(default_factory=lambda: os.environ.get("CKG_DISTILL", "1") == "1")
     distill_model: str = field(default_factory=lambda: os.environ.get("CKG_DISTILL_MODEL", "claude-opus-5-5"))
     distill_effort: str = field(default_factory=lambda: os.environ.get("CKG_DISTILL_EFFORT", "medium"))

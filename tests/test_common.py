@@ -1,6 +1,15 @@
 import json
+import subprocess
 
-from ckg.common import normalize_remote, scrub, scrub_jsonl
+from ckg.common import git_author_name, normalize_remote, scrub, scrub_jsonl
+
+
+def test_git_author_name_is_what_git_puts_on_commits(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Priya Shah"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "priya@example.com"], cwd=tmp_path, check=True)
+    assert git_author_name(str(tmp_path)) == "Priya Shah"
+    assert git_author_name("/nonexistent/dir") is None
 
 
 def test_scrub_known_secret_shapes():

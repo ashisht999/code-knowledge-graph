@@ -52,7 +52,9 @@ def _who(ctx: Context) -> str:
         name = state.settings.api_tokens.get(auth[7:].strip())
         if name:
             return name
-    return headers.get("x-ckg-user") or "claude"
+    # Claude Code doesn't say whose session it is; on a local server that's the
+    # git author. The node's source="agent" records that Claude wrote it.
+    return headers.get("x-ckg-user") or (state.settings.default_user if state.settings else "unknown")
 
 
 @contextmanager
@@ -97,9 +99,12 @@ def build_mcp() -> MCPServer:
             if not h or h["node"].get("version", 1) == 1:
                 continue
             # Each version with the reason it came about; the title alone often doesn't change.
-            for v in [*h["versions"], {**h["node"], "v": h["node"]["version"], "reason": h["node"].get("version_reason")}]:
+            current = {**h["node"], "v": h["node"]["version"], "reason": h["node"].get("version_reason"),
+                       "made_by": h["node"].get("version_by"), "made_at": h["node"].get("version_at")}
+            for v in [*h["versions"], current]:
                 why_ = "created" if v.get("reason") in (None, "created") else f"because: {v['reason']}"
-                changes.append(f"- [{i['id']}] v{v['v']} \"{v['title']}\", {why_}")
+                changes.append(f"- [{i['id']}] v{v['v']} \"{v['title']}\" by {v.get('made_by') or 'unknown'}, "
+                               f"{(v.get('made_at') or '')[:10]}: {why_}")
         if changes:
             text += "\n\nHow the goals changed:\n" + "\n".join(changes)
         return text
@@ -206,7 +211,7 @@ def build_mcp() -> MCPServer:
         """Report that you relied on a node (used), or that it is wrong or outdated (with a note saying why).
         This decides what gets ranked first and what gets cleaned up."""
         with _expected_errors():
-            await graph.feedback(_db(), node_id, kind, by=_who(ctx), note=note)
+            await graph.feedback(_db(), node_id, kind, by=_who(ctx), note=note, source="agent")
         return "Thanks, recorded."
 
     return mcp

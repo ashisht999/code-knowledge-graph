@@ -205,7 +205,9 @@ async def goal_story(db: DB, intent_id: str) -> dict | None:
         else:
             facts.append({"id": link["other_id"], "title": link["other_title"]})
     n = h["node"]
-    versions = [{"v": v["v"], "title": v["title"], "reason": v.get("reason")} for v in h["versions"]]
-    versions.append({"v": n.get("version", 1), "title": n["title"], "reason": n.get("version_reason")})
+    versions = [{"v": v["v"], "title": v["title"], "reason": v.get("reason"), "by": v.get("made_by"),
+                 "at": v.get("made_at")} for v in h["versions"]]
+    versions.append({"v": n.get("version", 1), "title": n["title"], "reason": n.get("version_reason"),
+                     "by": n.get("version_by"), "at": n.get("version_at")})
     return {"id": n["id"], "title": n["title"], "body": n.get("body"), "status": n.get("status"),
             "facts": facts, "dropped": dropped, "versions": versions}

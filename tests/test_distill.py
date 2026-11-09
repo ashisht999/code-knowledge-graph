@@ -100,7 +100,9 @@ async def test_second_session_drops_a_fact_supersedes_and_flags(db, settings):
     [alert] = await g.dropped_fact_alerts(db)
     assert alert["decision_id"] == old["id"] and alert["fact"] == "Must stay under 5s"
     flagged = await g.get_node(db, old["id"])
-    assert flagged["flagged_count"] == 1 and flagged["last_flag_by"] == "distiller"
+    assert flagged["flagged_count"] == 1 and flagged["last_flag_by"] == "dev-a"  # the session's author
+    note = next(link for link in (await g.history(db, old["id"]))["links"] if link["type"] == "ABOUT")
+    assert (await g.get_node(db, note["other_id"]))["source"] == "agent"  # Claude wrote the flag note
 
 
 async def test_dropping_a_fact_alone_makes_a_new_goal_version(db, settings):
