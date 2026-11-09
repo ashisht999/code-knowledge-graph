@@ -35,6 +35,11 @@ class Settings:
     worker_interval_s: float = field(default_factory=lambda: float(os.environ.get("CKG_WORKER_INTERVAL", "30")))
     run_worker: bool = field(default_factory=lambda: os.environ.get("CKG_RUN_WORKER", "1") == "1")
     max_transcript_chars: int = field(default_factory=lambda: int(os.environ.get("CKG_MAX_TRANSCRIPT_CHARS", "600000")))
+    # Semantic search: a small local embedding model (no API key). The running server
+    # always loads it; hooks and CLI commands never do.
+    embed_model: str = field(default_factory=lambda: os.environ.get("CKG_EMBED_MODEL", "BAAI/bge-small-en-v1.5"))
+    embed_dim: int = field(default_factory=lambda: int(os.environ.get("CKG_EMBED_DIM", "384")))
+    model_dir: Path = field(default_factory=lambda: Path(os.environ.get("CKG_MODEL_DIR", "data/models")).resolve())
 
     @property
     def open_mode(self) -> bool:

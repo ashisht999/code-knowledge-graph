@@ -580,6 +580,44 @@ async def supersede(db: DB, new_id_: str, old_id: str, *, reason: str, by: str) 
                       reason=f"superseded by {new_id_}: {reason}", by=by)
 
 
+# Everything about one decision `d`: its code, reasons, rejected options, notes,
+# dependencies and what it replaced. Shared by the per-file and per-question views.
+_DECISION_DETAILS = """
+        CALL (d) {
+          OPTIONAL MATCH (c:Code)-[i:IMPLEMENTS]->(d) WHERE i.valid_to IS NULL
+          RETURN collect(DISTINCT c.path + coalesce('#' + c.symbol, '')) AS code
+        }
+        CALL (d) {
+          OPTIONAL MATCH (d)-[b:BECAUSE_OF]->(f:Node) WHERE b.valid_to IS NULL
+          RETURN collect(f {.id, .kind, .title}) AS reasons
+        }
+        CALL (d) {
+          OPTIONAL MATCH (d)-[:REJECTED]->(o:Option)
+          RETURN collect(o {.title, .body}) AS rejected
+        }
+        CALL (d) {
+          OPTIONAL MATCH (n:Node)-[:ABOUT]->(d) WHERE NOT n.archived
+          RETURN collect(n {.id, .kind, .title, .body, .url, .at}) AS notes
+        }
+        CALL (d) {
+          OPTIONAL MATCH (d)-[r:DEPENDS_ON]->(x:Decision) WHERE r.valid_to IS NULL
+          RETURN collect(x {.id, .title, .status}) AS depends_on
+        }
+        CALL (d) {
+          OPTIONAL MATCH (d)-[:SUPERSEDES]->(old:Decision)
+          RETURN collect(old {.id, .title, .chosen}) AS replaced
+        }
+        RETURN d {.id, .title, .chosen, .why, .why_status, .status, .used_count, .flagged_count,
+                  .last_flag, .created_at, .created_by, .superseded_by} AS d,
+               code, reasons, rejected, notes, depends_on, replaced
+"""
+
+
+def _decision_rows(rows: list[dict]) -> list[dict]:
+    return [{**r["d"], **{k: r[k] for k in ("code", "reasons", "rejected", "notes", "depends_on", "replaced")}}
+            for r in rows]
+
+
 async def decisions_for_code(db: DB, code_ids: list[str], *, limit: int = 8) -> list[dict]:
     if not code_ids:
         return []
@@ -587,37 +625,29 @@ async def decisions_for_code(db: DB, code_ids: list[str], *, limit: int = 8) -> 
         f"""
         MATCH (c:Code)-[i:IMPLEMENTS]->(d:Decision)
         WHERE c.id IN $ids AND i.valid_to IS NULL AND {_live('d')}
-        WITH d, collect(DISTINCT c.path + coalesce('#' + c.symbol, '')) AS code
-        CALL (d) {{
-          OPTIONAL MATCH (d)-[b:BECAUSE_OF]->(f:Node) WHERE b.valid_to IS NULL
-          RETURN collect(f {{.id, .kind, .title}}) AS reasons
-        }}
-        CALL (d) {{
-          OPTIONAL MATCH (d)-[:REJECTED]->(o:Option)
-          RETURN collect(o {{.title, .body}}) AS rejected
-        }}
-        CALL (d) {{
-          OPTIONAL MATCH (n:Node)-[:ABOUT]->(d) WHERE NOT n.archived
-          RETURN collect(n {{.id, .kind, .title, .body, .url, .at}}) AS notes
-        }}
-        CALL (d) {{
-          OPTIONAL MATCH (d)-[r:DEPENDS_ON]->(x:Decision) WHERE r.valid_to IS NULL
-          RETURN collect(x {{.id, .title, .status}}) AS depends_on
-        }}
-        CALL (d) {{
-          OPTIONAL MATCH (d)-[:SUPERSEDES]->(old:Decision)
-          RETURN collect(old {{.id, .title, .chosen}}) AS replaced
-        }}
-        RETURN d {{.id, .title, .chosen, .why, .why_status, .status, .used_count, .flagged_count,
-                  .last_flag, .created_at, .created_by}} AS d,
-               code, reasons, rejected, notes, depends_on, replaced
+        WITH DISTINCT d
+        {_DECISION_DETAILS}
         ORDER BY CASE d.status WHEN 'active' THEN 0 ELSE 1 END, d.flagged_count, d.used_count DESC, d.created_at DESC
         LIMIT $limit
         """,
         {"ids": code_ids, "limit": limit},
         read=True,
     )
-    return [{**r["d"], **{k: r[k] for k in ("code", "reasons", "rejected", "notes", "depends_on", "replaced")}} for r in rows]
+    return _decision_rows(rows)
+
+
+async def decisions_by_id(db: DB, ids: list[str]) -> list[dict]:
+    """Full detail for these decisions, in the order given. Superseded ones are
+    included on purpose: questions are often about why something changed."""
+    if not ids:
+        return []
+    rows = await db.run(
+        f"MATCH (d:Decision) WHERE d.id IN $ids AND NOT d.archived {_DECISION_DETAILS}",
+        {"ids": ids},
+        read=True,
+    )
+    order = {i: n for n, i in enumerate(ids)}
+    return sorted(_decision_rows(rows), key=lambda d: order[d["id"]])
 
 
 async def dropped_fact_alerts(db: DB, decision_ids: list[str] | None = None) -> list[dict]:
@@ -682,10 +712,25 @@ async def intents_for_code(db: DB, code_ids: list[str], *, limit: int = 3) -> li
 
 
 _LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
+# Words too common to require when every word must match.
+_COMMON = frozenset(
+    "a an and are as at be by can could did do does for from had has have how i if in into is it its of on or "
+    "our should so that the their them then there these this to was we were what when where which who why will "
+    "with would you your".split()
+)
 
 
-async def search(db: DB, q: str, *, limit: int = 10, include_archived: bool = False) -> list[dict]:
-    q = q.strip()
+def _all_words_query(q: str) -> str:
+    words = [w for w in re.findall(r"\w+", q.lower()) if w not in _COMMON]
+    return " AND ".join(words)
+
+
+async def search(
+    db: DB, q: str, *, limit: int = 10, include_archived: bool = False, match_all: bool = False
+) -> list[dict]:
+    """Keyword search. match_all=True returns only nodes containing every meaningful
+    word of q; hybrid search uses it so coincidental single-word hits don't win."""
+    q = _all_words_query(q) if match_all else _LUCENE_SPECIAL.sub(r"\\\1", q.strip())
     if not q:
         return []
     rows = await db.run(
@@ -699,8 +744,7 @@ async def search(db: DB, q: str, *, limit: int = 10, include_archived: bool = Fa
                      rejected_by: d.id, rejected_by_title: d.title} AS n, score
         ORDER BY score DESC
         """,
-        {"q": _LUCENE_SPECIAL.sub(r"\\\1", q), "kinds": sorted(KNOWLEDGE_KINDS | {"Code"}),
-         "archived": include_archived, "limit": limit},
+        {"q": q, "kinds": sorted(KNOWLEDGE_KINDS | {"Code"}), "archived": include_archived, "limit": limit},
         read=True,
     )
     return [{**r["n"], "score": round(r["score"], 3)} for r in rows]

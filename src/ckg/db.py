@@ -27,6 +27,7 @@ class DB:
             notifications_min_severity=NotificationMinimumSeverity.OFF,
         )
         self.database = settings.neo4j_database
+        self.embed_dim = settings.embed_dim
 
     async def run(self, query: str, params: dict[str, Any] | None = None, *, read: bool = False) -> list[dict]:
         records, _, _ = await self.driver.execute_query(
@@ -45,6 +46,11 @@ class DB:
         await self.driver.verify_connectivity()
         for stmt in SCHEMA:
             await self.run(stmt)
+        await self.run(
+            "CREATE VECTOR INDEX node_embedding IF NOT EXISTS FOR (n:Node) ON (n.embedding) "
+            f"OPTIONS {{indexConfig: {{`vector.dimensions`: {int(self.embed_dim)}, "
+            "`vector.similarity_function`: 'cosine'}}"
+        )
 
     async def close(self) -> None:
         await self.driver.close()

@@ -14,7 +14,8 @@ MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": 
 @pytest.fixture
 def client(db, settings):
     # Host must be localhost: the MCP endpoint rejects other Host headers (DNS rebinding protection).
-    with TestClient(create_app(settings), base_url="http://localhost:8765") as c:
+    # embedder=None: words-only search, so tests never load the real model.
+    with TestClient(create_app(settings, embedder=None), base_url="http://localhost:8765") as c:
         yield c
 
 
@@ -88,7 +89,7 @@ def test_session_start_context(client):
 def test_mcp_lists_and_calls_tools(client):
     _initialize(client)
     tools = {t["name"] for t in _mcp(client, "tools/list", id_=2)["result"]["tools"]}
-    assert tools == {"get_context", "why", "history", "search", "record_decision", "save_session_knowledge",
+    assert tools == {"ask", "get_context", "why", "history", "search", "record_decision", "save_session_knowledge",
                      "add_note", "link", "feedback"}
 
     res = _mcp(client, "tools/call", {"name": "record_decision", "arguments": {
@@ -104,6 +105,21 @@ def test_mcp_lists_and_calls_tools(client):
     err = _mcp(client, "tools/call", {"name": "link", "arguments": {
         "from_id": "x", "to_id": "y", "type": "BOGUS", "reason": "r"}}, id_=5)["result"]
     assert err["isError"] and "Unknown link type" in err["content"][0]["text"]
+
+
+def test_ask_endpoint_and_status(client):
+    client.post("/api/decisions", json={"title": "Keep amounts in cents", "chosen": "integer cents",
+                                        "why": "no float rounding errors", "rejected": [{"option": "Decimal floats"}]})
+    r = client.get("/api/ask", params=[("q", "why cents"), ("also", "rounding")]).json()
+    assert r["mode"] == "keyword"  # tests run without the model
+    assert r["decisions"][0]["title"] == "Keep amounts in cents"
+    assert "Decisions involved" in r["text"]
+    assert client.get("/api/status").json() == {"semantic_search": "off", "model": None}
+
+    _initialize(client)
+    text = _mcp(client, "tools/call", {"name": "ask", "arguments": {
+        "question": "why do we store cents", "rephrasings": ["rounding errors"]}}, id_=9)["result"]["content"][0]["text"]
+    assert "Keep amounts in cents" in text and "Decimal floats" in text
 
 
 def test_stop_hook_capture_round_trip(client):
@@ -133,7 +149,7 @@ def test_stop_hook_capture_round_trip(client):
 
 def test_tokens_required_when_configured(db, settings):
     secured = dataclasses.replace(settings, api_tokens={"tok-a": "alice"})
-    with TestClient(create_app(secured), base_url="http://localhost:8765") as c:
+    with TestClient(create_app(secured, embedder=None), base_url="http://localhost:8765") as c:
         assert c.get("/api/health").status_code == 200
         assert c.get("/api/alerts").status_code == 401
         assert c.get("/api/alerts", headers={"Authorization": "Bearer wrong"}).status_code == 401

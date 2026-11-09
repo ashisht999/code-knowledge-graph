@@ -8,14 +8,16 @@ When you fix something with Claude Code, the reasoning (the goal, your correctio
 - **Never overwrites.** Every edit keeps the old version and its reason, and ended links stay as history.
 - **Dropped-fact alerts.** If a goal drops a fact that a decision still rests on, the decision is flagged for review.
 - **Drafts until approved.** Anything Claude writes is a draft until a person approves it. An unknown reason stays "unknown" and is never guessed.
+- **Ask in plain words (graph RAG).** Questions are searched by meaning and by words, then the search follows the graph's links to pull in the reasons, rejected options and goal history. The model is small and local: no API key.
 
 ## How it fits together
 
 ```
 Claude Code ── hooks/ckg_hook.py ──▶ REST /api ─┐
      │          (edit events, save check, upload)│
-     └──────── MCP /mcp (9 tools) ───────────────┤──▶ FastAPI app ──▶ Neo4j
+     └──────── MCP /mcp (10 tools) ──────────────┤──▶ FastAPI app ──▶ Neo4j (graph + vector index)
                          browser ── /ui ─────────┘        │
+                     local embedding model (server only) ◀┤
                           optional backup distiller ◀─────┘  (needs ANTHROPIC_API_KEY)
 ```
 
@@ -49,6 +51,22 @@ There are three layers:
 
 Links are a fixed list (`HAS_FACT`, `BECAUSE_OF`, `DEPENDS_ON`, `SUPERSEDES`, `REJECTED`, `IMPLEMENTS`, `CONFLICTS_WITH`, `ABOUT`, `CONTINUES`, `TRACKED_IN`, `RELATED_TO`, …), checked against which node kinds they may connect. Unknown types are rejected and logged as `ProposedLinkType` for review, so the graph doesn't fill up with synonyms.
 
+### Asking questions (graph RAG)
+
+Ask Claude a question in a session, like "why don't we use a message queue here?". Claude calls the `ask` MCP tool, or you can type the question into the viewer's **Ask** box:
+
+1. **Find starting points** by meaning (a vector index over every goal, fact, decision, rejected option and note) and by words. A word match only counts if it contains *every* meaningful word of the question, so one shared word ("message") can't push aside a real match.
+2. **Follow links** from those starting points: the decision a rejected option belongs to, decisions that rest on a fact, what a note is about, and a goal's versions and dropped facts.
+3. **Return one connected answer pack.** Claude in your session writes the answer from it. No other model is called.
+
+The embedding model is [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) (67 MB), run on the CPU with `fastembed`:
+- **Only the running server loads it**, in the background at startup. Hooks and CLI commands never load it.
+- The first start downloads it into `data/models/`; after that it loads in about a second.
+- New and edited nodes are embedded within about 5 seconds.
+- Until the model is ready, or if it can't load, search falls back to words only. `GET /api/status` shows which mode is active.
+
+**Ask full questions.** The model is small: "do we depend on jira tickets?" works well, but the bare words "jira issues" don't. When Claude calls `ask` it adds a few rephrasings in other words (`"tickets"`, `"issue tracker"`), and each one is searched and the results merged. In the viewer, type a whole sentence.
+
 ## Quick start
 
 Requirements: Docker, [uv](https://docs.astral.sh/uv/), Python 3.13.
@@ -60,7 +78,14 @@ uv run ckg serve                      # API + MCP + UI on http://localhost:8765
 # optional backup distiller: put ANTHROPIC_API_KEY in .env and run `uv run --env-file .env ckg serve`
 ```
 
-Open **http://localhost:8765/ui/** to browse, search, edit (with a reason), approve drafts, add notes or videos, and review alerts.
+Open **http://localhost:8765/ui/** to ask questions, browse, edit (with a reason), approve drafts, add notes or videos, and review alerts.
+
+The server must be running for anything to be captured or answered. If it's off, the hooks stay silent and Claude works normally. To keep it running after you close the terminal:
+
+```bash
+nohup uv run --env-file .env ckg serve >> data/server.log 2>&1 & echo $! > data/server.pid
+kill $(cat data/server.pid)           # to stop it
+```
 
 ### Connect Claude Code
 
@@ -88,7 +113,14 @@ The hook script uses only the standard library. It never blocks Claude: edit eve
 
 ### MCP tools
 
-`get_context`, `why`, `history`, `search`, `record_decision`, `save_session_knowledge`, `add_note`, `link`, `feedback` (`used` / `wrong` / `outdated`).
+| Tool | Use it to |
+|---|---|
+| `ask` | Answer a question in plain words (graph RAG), with optional `rephrasings` |
+| `get_context`, `why` | Get decisions and goal history for a file, before changing it |
+| `history` | See every version of a node and every link, including ended ones |
+| `search` | List matching nodes (by meaning and words) |
+| `record_decision`, `save_session_knowledge` | Write knowledge (saved as drafts) |
+| `add_note`, `link`, `feedback` | Attach notes or videos, connect nodes, report `used` / `wrong` / `outdated` |
 
 ## Command line
 
@@ -116,11 +148,14 @@ docker compose --profile test up -d neo4j-test   # throwaway DB on :7688 (tests 
 uv run pytest
 ```
 
-Tests never touch the real database. The distiller is tested with a fake Claude client, so the suite needs no API key.
+Tests never touch the real database. The distiller is tested with a fake Claude client and search with a fake embedder, so the suite needs no API key and downloads no model. To also check the real model's answers on sample questions, run:
+
+```bash
+CKG_TEST_REAL_MODEL=1 uv run pytest tests/test_semantic.py
+```
 
 ## Not built yet
 
 - Commit and PR links (a git hook that adds `Change` nodes for commits and marks deleted files as `Code.deleted`).
-- Semantic search (Neo4j vector index plus embeddings). Search is full-text for now.
 - Per-team separation and roles. Today it is one team per server.
 - Tree-sitter symbol anchors. Edits are tracked per file, and symbols come from the distiller or `record_decision`.

@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import api, mcp_tools, worker
+from . import api, mcp_tools, semantic, worker
 from .config import Settings
 from .db import DB
 from .graph import GraphError
@@ -53,8 +53,14 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+_DEFAULT = object()
+
+
+def create_app(settings: Settings | None = None, *, embedder=_DEFAULT) -> FastAPI:
+    """embedder is a seam for tests (None = words-only search); the server always builds the real one."""
     settings = settings or Settings()
+    if embedder is _DEFAULT:
+        embedder = semantic.Embedder(settings)
     mcp = mcp_tools.build_mcp()
     # Stateless + JSON responses: every MCP call is one plain HTTP request, which
     # suits a shared server behind a load balancer and needs no sticky sessions.
@@ -64,20 +70,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         db = DB(settings)
         await db.init_schema()
+        # The embedding model lives only in this server process. It loads in the
+        # background; until it's ready, search falls back to keywords.
         app.state.db = db
         app.state.settings = settings
+        app.state.embedder = embedder
         mcp_tools.state.db = db
         mcp_tools.state.settings = settings
+        mcp_tools.state.embedder = embedder
         if settings.open_mode:
             log.warning("CKG_API_TOKENS is not set: running in open dev mode with no authentication")
         stop = asyncio.Event()
-        task = asyncio.create_task(worker.run_forever(db, settings, stop)) if settings.run_worker else None
+        tasks = []
+        if settings.run_worker:
+            tasks.append(asyncio.create_task(worker.run_forever(db, settings, stop)))
+        if embedder:
+            tasks.append(asyncio.create_task(embedder.start()))
+            tasks.append(asyncio.create_task(semantic.embed_forever(db, embedder, stop)))
         # Mounted Starlette apps don't get their own lifespan run, so start MCP's here.
         async with mcp.session_manager.run():
             yield
         stop.set()
-        if task:
-            await task
+        await asyncio.gather(*tasks, return_exceptions=True)
         await db.close()
 
     app = FastAPI(title="Code Knowledge Graph", lifespan=lifespan)
@@ -103,4 +117,5 @@ def run() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings()
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    # Without a limit, shutdown waits forever on any client that keeps a connection open.
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, timeout_graceful_shutdown=5)

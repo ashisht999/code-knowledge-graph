@@ -68,7 +68,8 @@
 <body>
 <header>
   <h1>Code Knowledge Graph</h1>
-  <input id="q" type="search" placeholder="Search decisions, facts, goals...">
+  <input id="q" type="search" placeholder="Ask a question, or search...">
+  <button id="btn-ask" class="primary">Ask</button>
   <button id="btn-overview">Overview</button>
   <button id="btn-alerts">Needs review<span id="alert-count" class="badge" hidden></span></button>
   <button id="btn-sessions">Sessions</button>
@@ -292,16 +293,26 @@ async function showSessions() {
     ${s.error ? `<br><span class="warn">${esc(s.error)}</span>` : ""}</li>`).join("") || '<li class="muted">No sessions yet.</li>'}</ul>`;
 }
 
-async function doSearch(q) {
+async function doAsk(q) {
   if (!q.trim()) return loadOverview();
-  try {
-    const res = await api("/search?q=" + encodeURIComponent(q));
-    panel.innerHTML = `<h2>Results</h2><ul class="list">${res.map(r => `<li>${nodeLink(r.id, r.title)}
-      <span class="muted">(${esc(r.kind)}, ${esc(r.status)})</span>
-      ${r.rejected_by ? `<br><span class="muted">rejected by</span> ${nodeLink(r.rejected_by, r.rejected_by_title)}` : ""}</li>`).join("")
-      || '<li class="muted">No matches.</li>'}</ul>`;
-    if (res[0]) focusNode(res[0].id);
-  } catch (e) { toast(e.message); }
+  let r;
+  try { r = await api("/ask?q=" + encodeURIComponent(q)); } catch (e) { toast(e.message); return; }
+  const decision = d => `<li>${nodeLink(d.id, d.title)} <span class="chip">${esc(d.status)}</span>
+    <div class="field"><b>Chosen</b>${esc(d.chosen)}</div>
+    <div class="field"><b>Why</b>${d.why ? esc(d.why) : '<span class="warn">Unknown: nobody stated a reason</span>'}</div>
+    ${d.reasons.length ? `<div class="field"><b>Rests on</b>${d.reasons.map(x => nodeLink(x.id, x.title)).join("; ")}</div>` : ""}
+    ${d.rejected.length ? `<div class="field"><b>Rejected</b>${d.rejected.map(o => esc(o.title) + (o.body ? ` <span class="muted">(${esc(o.body)})</span>` : "")).join("; ")}</div>` : ""}
+    ${d.code.length ? `<div class="field"><b>Code</b><span class="mono">${d.code.map(esc).join(", ")}</span></div>` : ""}</li>`;
+  const goal = g => `<li>${nodeLink(g.id, g.title)}
+    ${g.dropped.map(f => `<div class="field warn">Dropped in v${esc(f.in_version)}: ${nodeLink(f.id, f.title)} (${esc(f.reason || "no reason given")})</div>`).join("")}
+    ${g.versions.slice(1).map(v => `<div class="muted">v${esc(v.v)}: ${esc(v.reason)}</div>`).join("")}</li>`;
+  panel.innerHTML = `<h2>${esc(q)}</h2>
+    ${r.mode === "keyword" ? '<p class="muted">Search by meaning is still loading on the server; matched on words only.</p>' : ""}
+    ${r.alerts.length ? `<h3>Needs review</h3><ul class="list">${r.alerts.map(a => `<li class="warn">${nodeLink(a.decision_id, a.decision)} rests on dropped fact "${esc(a.fact)}"</li>`).join("")}</ul>` : ""}
+    <h3>Decisions involved</h3><ul class="list">${r.decisions.map(decision).join("") || '<li class="muted">None found.</li>'}</ul>
+    ${r.goals.length ? `<h3>Goals and how they changed</h3><ul class="list">${r.goals.map(goal).join("")}</ul>` : ""}
+    <h3>Best matches</h3><ul class="list">${r.matches.map(m => `<li>${nodeLink(m.id, m.title)} <span class="muted">(${esc(m.kind)}${m.matched_by ? ", by " + esc(m.matched_by.join(" + ")) : ""})</span></li>`).join("") || '<li class="muted">Nothing matches yet.</li>'}</ul>`;
+  if (r.decisions[0]) focusNode(r.decisions[0].id);
 }
 
 function showSettings() {
@@ -317,7 +328,9 @@ function showSettings() {
   };
 }
 
-document.getElementById("q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(e.target.value); });
+// Enter asks (a question gets connected answers); "Overview" or an empty box shows the whole graph.
+document.getElementById("q").addEventListener("keydown", e => { if (e.key === "Enter") doAsk(e.target.value); });
+document.getElementById("btn-ask").onclick = () => doAsk(document.getElementById("q").value);
 document.getElementById("btn-overview").onclick = loadOverview;
 document.getElementById("btn-alerts").onclick = showAlerts;
 document.getElementById("btn-sessions").onclick = showSessions;

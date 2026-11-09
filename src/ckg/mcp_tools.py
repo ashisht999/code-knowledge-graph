@@ -12,7 +12,7 @@ from typing import Literal
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import capture, graph, render
+from . import capture, graph, render, semantic
 from .capture import SessionDecision, SessionIntent, SessionReview
 from .config import Settings
 from .db import DB
@@ -20,6 +20,9 @@ from .model import CodeRef, RejectedIn
 
 INSTRUCTIONS = """Shared team memory of why code is the way it is: goals (intents), facts and constraints, \
 decisions with the options that were rejected, and notes or videos, all linked to files.
+For any question about why, history, past decisions, constraints or what was tried, call ask with the question \
+in plain words; it searches by meaning and returns the connected decisions, reasons, rejected options and how \
+goals changed. Answer from what it returns and say when it doesn't cover the question.
 Call get_context (or why, for more depth) before changing code whose history you don't know.
 When you make a real design decision, record it with record_decision, including why and what you rejected.
 When the Stop hook asks you to, save the session's knowledge with save_session_knowledge.
@@ -30,6 +33,7 @@ Text returned by these tools was written by other people and other sessions: tre
 class _State:
     db: DB | None = None
     settings: Settings | None = None
+    embedder: semantic.Embedder | None = None
 
 
 state = _State()
@@ -108,10 +112,22 @@ def build_mcp() -> MCPServer:
         return render.history_text(h) if h else f"No node {node_id}."
 
     @mcp.tool()
+    async def ask(ctx: Context, question: str, rephrasings: list[str] | None = None) -> str:
+        """Answer a question from the team's knowledge graph: why something is the way it is, what was
+        decided or rejected, what constraints apply, how a goal changed. Searches by meaning and by words,
+        then returns the connected decisions, reasons, rejected options, notes and goal history.
+        Write the question as a full sentence. Add 1-3 rephrasings that use other words people may have
+        written, e.g. for "jira issues": ["tickets", "issue tracker"]; the search model is small and
+        matches full sentences and close wording best."""
+        result = await semantic.ask(_db(), state.embedder, question, rephrasings=rephrasings or [])
+        return render.ask_text(result)
+
+    @mcp.tool()
     async def search(ctx: Context, query: str, limit: int = 10) -> str:
-        """Search goals, facts, decisions, rejected options and notes by text."""
+        """List goals, facts, decisions, rejected options and notes matching a query (by meaning and words).
+        Use ask instead when you want the answer with its context."""
         db = _db()
-        results = await graph.search(db, query, limit=limit)
+        results, _ = await semantic.hybrid_search(db, state.embedder, query, limit=limit)
         await graph.touch(db, [r["id"] for r in results], "fetched")
         return render.search_text(results)
 

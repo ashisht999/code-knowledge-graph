@@ -5,11 +5,12 @@ from __future__ import annotations
 import dataclasses
 import gzip
 import json
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ValidationError
 
-from . import capture, graph, render, worker
+from . import capture, graph, render, semantic, worker
 from .db import DB
 from .ingest import ingest_transcript
 from .model import ChangeEvent, DecisionIn, FeedbackIn, LinkIn, NodePatch, NoteIn, TranscriptMeta
@@ -86,7 +87,27 @@ async def context(
 
 @router.get("/search")
 async def search(q: str, request: Request, limit: int = 20, archived: bool = False) -> list[dict]:
-    return await graph.search(_db(request), q, limit=limit, include_archived=archived)
+    if archived:  # archived nodes have no embeddings; words only
+        return await graph.search(_db(request), q, limit=limit, include_archived=True)
+    results, _ = await semantic.hybrid_search(_db(request), request.app.state.embedder, q, limit=limit)
+    return results
+
+
+@router.get("/ask")
+async def ask(q: str, request: Request, also: Annotated[list[str], Query()] = []) -> dict:
+    """q: the question. also: optional rephrasings in other words (repeat the parameter)."""
+    result = await semantic.ask(_db(request), request.app.state.embedder, q, rephrasings=also)
+    return {"text": render.ask_text(result), **result}
+
+
+@router.get("/status")
+async def status(request: Request) -> dict:
+    embedder = request.app.state.embedder
+    return {
+        "semantic_search": "off" if embedder is None else "ready" if embedder.ready
+        else ("failed: " + embedder.error) if embedder.error else "loading",
+        "model": request.app.state.settings.embed_model if embedder else None,
+    }
 
 
 @router.get("/nodes/{node_id}")
