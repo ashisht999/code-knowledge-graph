@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Knowledge Graph</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #2f5bd3; --danger: #c43d3d; --ok: #2d8a4e; --chip: #efeee9;
+    --k-intent: #7b4fd6; --k-fact: #138a87; --k-decision: #2f5bd3; --k-option: #8a8a84;
+    --k-code: #b7791f; --k-note: #2d8a4e; --k-media: #c2417d; --k-session: #4a5568;
+    --k-change: #a0aec0; --k-ticket: #dd6b20;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141413; --panel: #1e1e1c; --text: #ecebe6; --muted: #9b9a94; --line: #34332f;
+      --accent: #7d9cf0; --danger: #ef7b7b; --ok: #6cc28c; --chip: #2a2a27;
+      --k-intent: #a885f0; --k-fact: #4cc1bd; --k-decision: #7d9cf0; --k-option: #a3a39c;
+      --k-code: #e0a84a; --k-note: #6cc28c; --k-media: #e57aa8; --k-session: #a0aec0;
+      --k-change: #6b7280; --k-ticket: #f6995a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 650; }
+  input, textarea, select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 100%; }
+  textarea { min-height: 70px; resize: vertical; }
+  #q { max-width: 340px; flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  .badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; text-align: center; margin-left: 4px; }
+  main { display: flex; height: calc(100vh - 53px); }
+  #cy { flex: 1; min-width: 0; }
+  aside { width: 400px; max-width: 100%; border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 16px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+  .legend span, .chip { font-size: 11px; padding: 2px 7px; border-radius: 10px; background: var(--chip); color: var(--muted); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  h2 { font-size: 17px; margin: 8px 0 4px; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 6px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .body { white-space: pre-wrap; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+  .field { margin: 6px 0; }
+  .field b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .list li a { color: var(--accent); cursor: pointer; text-decoration: none; }
+  .ended { opacity: .6; text-decoration: line-through; }
+  .warn { color: var(--danger); }
+  .muted { color: var(--muted); }
+  form { display: grid; gap: 6px; }
+  details summary { cursor: pointer; color: var(--accent); margin: 8px 0; }
+  .empty { color: var(--muted); padding: 24px 0; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 6px; display: none; }
+  @media (max-width: 760px) {
+    main { flex-direction: column; height: auto; }
+    #cy { height: 55vh; flex: none; }
+    aside { width: 100%; border-left: 0; border-top: 1px solid var(--line); }
+    .legend { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Code Knowledge Graph</h1>
+  <input id="q" type="search" placeholder="Search decisions, facts, goals...">
+  <button id="btn-overview">Overview</button>
+  <button id="btn-alerts">Needs review<span id="alert-count" class="badge" hidden></span></button>
+  <button id="btn-sessions">Sessions</button>
+  <button id="btn-settings" title="Token and name">Settings</button>
+  <div class="legend" id="legend"></div>
+</header>
+<main>
+  <div id="cy"></div>
+  <aside id="panel"><div class="empty">Click a node to see its history, or search above.</div></aside>
+</main>
+<div id="toast"></div>
+<script>
+const KINDS = ["Intent","Fact","Decision","Option","Code","Note","Media","Session","Change","Ticket"];
+const store = {
+  get(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const kindColor = k => css("--k-" + k.toLowerCase()) || "#888";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const panel = document.getElementById("panel");
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 2500);
+}
+
+async function api(path, opts = {}) {
+  const headers = {"Content-Type": "application/json"};
+  const token = store.get("ckg_token"), user = store.get("ckg_user");
+  if (token) headers.Authorization = "Bearer " + token;
+  if (user) headers["X-CKG-User"] = user;
+  const r = await fetch("/api" + path, {...opts, headers});
+  if (!r.ok) {
+    const detail = (await r.json().catch(() => ({}))).detail;
+    throw new Error(typeof detail === "string" ? detail : r.statusText);
+  }
+  return r.json();
+}
+
+document.getElementById("legend").innerHTML = KINDS.filter(k => k !== "Change" && k !== "Ticket")
+  .map(k => `<span><i class="dot" style="background:${kindColor(k)}"></i>${k}</span>`).join("");
+
+const SHAPES = {Decision: "round-rectangle", Intent: "hexagon", Fact: "ellipse", Option: "ellipse",
+  Code: "rectangle", Note: "round-tag", Media: "round-tag", Session: "diamond", Change: "ellipse", Ticket: "tag"};
+
+const cy = cytoscape({
+  container: document.getElementById("cy"),
+  wheelSensitivity: 0.25,
+  style: [
+    {selector: "node", style: {
+      "background-color": e => kindColor(e.data("kind")), "shape": e => SHAPES[e.data("kind")] || "ellipse",
+      "label": e => { const t = e.data("title") || ""; return t.length > 30 ? t.slice(0, 29) + "…" : t; },
+      "color": css("--text"), "font-size": 10, "text-valign": "bottom", "text-margin-y": 4,
+      "width": e => e.data("kind") === "Decision" ? 34 : e.data("kind") === "Change" ? 12 : 24,
+      "height": e => e.data("kind") === "Decision" ? 24 : e.data("kind") === "Change" ? 12 : 24,
+      "border-width": 0, "text-wrap": "none"}},
+    {selector: "node[status = 'draft']", style: {"border-width": 2, "border-style": "dashed", "border-color": css("--text")}},
+    {selector: "node[flagged_count > 0]", style: {"border-width": 3, "border-color": css("--danger"), "border-style": "solid"}},
+    {selector: "node[?archived], node[status = 'superseded']", style: {"opacity": 0.4}},
+    {selector: "node:selected", style: {"overlay-color": css("--accent"), "overlay-opacity": 0.2, "overlay-padding": 6}},
+    {selector: "edge", style: {
+      "width": 1.2, "line-color": css("--line"), "target-arrow-color": css("--line"), "target-arrow-shape": "triangle",
+      "arrow-scale": 0.8, "curve-style": "bezier", "label": "data(type)", "font-size": 7, "color": css("--muted"),
+      "text-rotation": "autorotate", "text-background-color": css("--bg"), "text-background-opacity": 1}},
+    {selector: "edge[?ended]", style: {"line-style": "dashed", "opacity": 0.5}},
+    {selector: "edge[type = 'SUPERSEDES'], edge[type = 'CONFLICTS_WITH']", style: {"line-color": css("--danger"), "target-arrow-color": css("--danger")}},
+  ],
+});
+
+function draw(data) {
+  cy.elements().remove();
+  cy.add(data.nodes.map(n => ({group: "nodes", data: {...n}})));
+  cy.add(data.edges.filter(Boolean).map((e, i) => ({group: "edges", data: {id: "e" + i, ...e}})));
+  cy.layout({name: "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 90, padding: 30}).run();
+}
+
+cy.on("tap", "node", e => showNode(e.target.id()));
+cy.on("dbltap", "node", e => focusNode(e.target.id()));
+
+async function loadOverview() {
+  try { draw(await api("/graph/overview")); } catch (e) { toast(e.message); }
+}
+
+async function focusNode(id) {
+  try { draw(await api(`/graph/neighborhood?id=${encodeURIComponent(id)}&depth=2`)); cy.$id(id).select(); }
+  catch (e) { toast(e.message); }
+}
+
+function nodeLink(id, label) { return `<a data-node="${esc(id)}">${esc(label)}</a>`; }
+panel.addEventListener("click", e => {
+  const a = e.target.closest("[data-node]");
+  if (a) { showNode(a.dataset.node); focusNode(a.dataset.node); }
+});
+
+async function showNode(id) {
+  let h;
+  try { h = await api("/nodes/" + encodeURIComponent(id)); } catch (e) { toast(e.message); return; }
+  const n = h.node;
+  const fields = [];
+  if (n.kind === "Decision") {
+    fields.push(`<div class="field"><b>Chosen</b>${esc(n.chosen)}</div>`);
+    fields.push(`<div class="field"><b>Why</b>${n.why ? esc(n.why) + (n.why_status === "inferred" ? ' <span class="chip">inferred</span>' : "")
+      : '<span class="warn">Unknown: nobody stated a reason</span>'}</div>`);
+  } else if (n.body && n.body !== n.title) {
+    fields.push(`<div class="field body">${esc(n.body)}</div>`);
+  }
+  if (n.url) fields.push(`<div class="field"><b>Link</b><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.url)}</a>${n.at ? " at " + esc(n.at) : ""}</div>`);
+  if (n.kind === "Code") fields.push(`<div class="field"><b>Repo</b>${esc(n.repo)}</div>`);
+  if (n.kind === "Session") fields.push(`<div class="field"><b>Branch</b>${esc(n.branch)} · <b style="display:inline">Distill</b> ${esc(n.distill_status)}${n.error ? ' <span class="warn">' + esc(n.error) + "</span>" : ""}</div>`);
+  if (n.flagged_count) fields.push(`<div class="field warn">Flagged ${esc(n.last_flag)} ${n.flagged_count} time(s), last by ${esc(n.last_flag_by)}</div>`);
+
+  const versions = h.versions.map(v => `<li><b>v${v.v}</b> ${esc(v.title)}<br><span class="muted">${esc(v.made_by)} · ${esc(v.made_at)}${v.reason && v.reason !== "created" ? " · " + esc(v.reason) : ""}</span></li>`);
+  versions.push(`<li><b>v${n.version || 1}</b> (current) ${esc(n.title)}<br><span class="muted">${esc(n.version_by || n.created_by)} · ${esc(n.version_at || n.created_at)}${n.version_reason && n.version_reason !== "created" ? " · " + esc(n.version_reason) : ""}</span></li>`);
+
+  const links = h.links.map(l => {
+    const ended = l.props.valid_to;
+    return `<li class="${ended ? "ended" : ""}">${l.outgoing ? "→" : "←"} <span class="chip">${esc(l.type)}</span> ${nodeLink(l.other_id, l.other_title)}
+      <span class="muted">(${esc(l.other_kind)})</span>${l.props.reason ? `<br><span class="muted">${esc(l.props.reason)}</span>` : ""}
+      ${ended ? `<br><span class="warn">ended: ${esc(l.props.ended_reason)}</span>` : ""}</li>`;
+  });
+
+  panel.innerHTML = `
+    <span class="chip" style="color:#fff;background:${kindColor(n.kind)}">${esc(n.kind)}</span>
+    <span class="chip">${esc(n.status)}</span>${n.pinned ? ' <span class="chip">pinned</span>' : ""}${n.archived ? ' <span class="chip">archived</span>' : ""}
+    <h2>${esc(n.title)}</h2>
+    <div class="mono">${esc(n.id)}</div>
+    ${fields.join("")}
+    <div class="muted" style="font-size:12px">read ${n.fetched_count || 0}× · used ${n.used_count || 0}× · by ${esc(n.created_by)} · ${esc(n.source || "")}</div>
+    <div class="row">
+      ${n.status === "draft" ? '<button class="primary" data-act="approve">Approve</button>' : ""}
+      <button data-act="used">Mark used</button>
+      <button class="danger" data-act="outdated">Flag outdated</button>
+      <button data-act="pin">${n.pinned ? "Unpin" : "Pin"}</button>
+      <button data-act="graph">Show around</button>
+    </div>
+    <details><summary>Edit (keeps the old version)</summary>
+      <form id="f-edit">
+        <input name="title" value="${esc(n.title)}" required>
+        <textarea name="body">${esc(n.body)}</textarea>
+        <input name="reason" placeholder="Why are you changing it? (required)" required>
+        <button class="primary">Save new version</button>
+      </form>
+    </details>
+    <details><summary>Add note or video</summary>
+      <form id="f-note">
+        <textarea name="text" placeholder="Note" required></textarea>
+        <input name="media_url" placeholder="Video or doc link (optional)">
+        <input name="at" placeholder="Timestamp, e.g. 04:12 (optional)">
+        <button class="primary">Add</button>
+      </form>
+    </details>
+    <h3>History</h3><ul class="list">${versions.join("")}</ul>
+    <h3>Links</h3><ul class="list">${links.join("") || '<li class="muted">None</li>'}</ul>`;
+
+  panel.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
+    const act = b.dataset.act;
+    try {
+      if (act === "approve") await api(`/nodes/${id}/approve`, {method: "POST"});
+      if (act === "used") await api(`/nodes/${id}/feedback`, {method: "POST", body: JSON.stringify({kind: "used"})});
+      if (act === "outdated") {
+        const note = prompt("What is outdated about it?"); if (note === null) return;
+        await api(`/nodes/${id}/feedback`, {method: "POST", body: JSON.stringify({kind: "outdated", note})});
+      }
+      if (act === "pin") await api(`/nodes/${id}/pin`, {method: "POST", body: JSON.stringify({pinned: !n.pinned})});
+      if (act === "graph") return focusNode(id);
+      toast("Saved"); showNode(id); refreshAlerts();
+    } catch (e) { toast(e.message); }
+  });
+  panel.querySelector("#f-edit").onsubmit = async ev => {
+    ev.preventDefault(); const f = new FormData(ev.target);
+    try {
+      await api(`/nodes/${id}`, {method: "PATCH", body: JSON.stringify({title: f.get("title"), body: f.get("body"), reason: f.get("reason")})});
+      toast("New version saved"); showNode(id);
+    } catch (e) { toast(e.message); }
+  };
+  panel.querySelector("#f-note").onsubmit = async ev => {
+    ev.preventDefault(); const f = new FormData(ev.target);
+    try {
+      await api("/notes", {method: "POST", body: JSON.stringify({target_id: id, text: f.get("text"),
+        media_url: f.get("media_url") || null, at: f.get("at") || null})});
+      toast("Note added"); showNode(id); focusNode(id);
+    } catch (e) { toast(e.message); }
+  };
+}
+
+async function refreshAlerts() {
+  try {
+    const alerts = await api("/alerts");
+    const badge = document.getElementById("alert-count");
+    badge.textContent = alerts.length; badge.hidden = alerts.length === 0;
+    return alerts;
+  } catch { return []; }
+}
+
+async function showAlerts() {
+  const alerts = await refreshAlerts();
+  panel.innerHTML = `<h2>Needs review</h2>
+    <p class="muted">These decisions rest on a fact that was later dropped from its goal. Check whether each still holds.</p>
+    <ul class="list">${alerts.map((a, i) => `<li>${nodeLink(a.decision_id, a.decision)} rests on
+      ${nodeLink(a.fact_id, a.fact)}, dropped from ${nodeLink(a.intent_id, a.intent)}
+      in v${esc(a.dropped_in_version)}<br><span class="muted">${esc(a.dropped_reason || "no reason given")}</span>
+      <div class="row"><button data-resolve="${i}">Still valid without it</button></div></li>`).join("")
+      || '<li class="muted">Nothing to review.</li>'}</ul>`;
+  panel.querySelectorAll("[data-resolve]").forEach(b => b.onclick = async () => {
+    const a = alerts[+b.dataset.resolve];
+    const reason = prompt("Why does the decision still hold without this fact?"); if (!reason) return;
+    try {
+      await api("/alerts/resolve", {method: "POST", body: JSON.stringify({decision_id: a.decision_id, fact_id: a.fact_id, reason})});
+      toast("Resolved"); showAlerts();
+    } catch (e) { toast(e.message); }
+  });
+}
+
+async function showSessions() {
+  let rows = [];
+  try { rows = await api("/sessions"); } catch (e) { toast(e.message); }
+  panel.innerHTML = `<h2>Sessions</h2><ul class="list">${rows.map(s => `<li>${nodeLink(s.id, s.title)}<br>
+    <span class="muted">${esc(s.author)} · ${esc(s.repo)} · ${esc(s.branch)} · ${s.files} file(s) · ${esc(s.distill_status)}</span>
+    ${s.error ? `<br><span class="warn">${esc(s.error)}</span>` : ""}</li>`).join("") || '<li class="muted">No sessions yet.</li>'}</ul>`;
+}
+
+async function doSearch(q) {
+  if (!q.trim()) return loadOverview();
+  try {
+    const res = await api("/search?q=" + encodeURIComponent(q));
+    panel.innerHTML = `<h2>Results</h2><ul class="list">${res.map(r => `<li>${nodeLink(r.id, r.title)}
+      <span class="muted">(${esc(r.kind)}, ${esc(r.status)})</span>
+      ${r.rejected_by ? `<br><span class="muted">rejected by</span> ${nodeLink(r.rejected_by, r.rejected_by_title)}` : ""}</li>`).join("")
+      || '<li class="muted">No matches.</li>'}</ul>`;
+    if (res[0]) focusNode(res[0].id);
+  } catch (e) { toast(e.message); }
+}
+
+function showSettings() {
+  panel.innerHTML = `<h2>Settings</h2><form id="f-set">
+    <label>API token <input name="token" type="password" value="${esc(store.get("ckg_token"))}"></label>
+    <label>Your name (used when the server has no tokens) <input name="user" value="${esc(store.get("ckg_user"))}"></label>
+    <button class="primary">Save</button></form>
+    <p class="muted">Stored only in this browser.</p>`;
+  panel.querySelector("#f-set").onsubmit = ev => {
+    ev.preventDefault(); const f = new FormData(ev.target);
+    store.set("ckg_token", f.get("token")); store.set("ckg_user", f.get("user"));
+    toast("Saved"); loadOverview(); refreshAlerts();
+  };
+}
+
+document.getElementById("q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(e.target.value); });
+document.getElementById("btn-overview").onclick = loadOverview;
+document.getElementById("btn-alerts").onclick = showAlerts;
+document.getElementById("btn-sessions").onclick = showSessions;
+document.getElementById("btn-settings").onclick = showSettings;
+loadOverview();
+refreshAlerts();
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+[project]
+name = "ckg"
+version = "0.1.0"
+description = "Shared, versioned knowledge graph of why code is the way it is, for Claude Code teams (MCP + REST)"
+requires-python = ">=3.13"
+dependencies = [
+    "anthropic>=2.6.0",
+    "fastapi>=0.162.2",
+    "mcp>=2.3.0",
+    "neo4j>=6.4.1",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[project.scripts]
+ckg = "ckg.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.28,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.4.1.post1",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]

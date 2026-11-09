@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+# Raw transcripts (private layer): never commit
+data/
+.env
+# Personal Claude Code settings (hooks for this checkout)
+.claude/settings.local.json
